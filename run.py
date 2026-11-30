@@ -5,6 +5,7 @@ from typing import Dict, List
 
 import numpy as np
 import pandas as pd
+from sklearn.decomposition import PCA
 
 from .config import Config, effective_config
 from .data import grouped_train_validation_test, load_dataset
