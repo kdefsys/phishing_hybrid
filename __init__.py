@@ -1,0 +1,3 @@
+"""Reproducible hybrid email and URL phishing detector."""
+
+__version__ = "1.0.0"
