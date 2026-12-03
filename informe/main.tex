@@ -1,0 +1,576 @@
+\documentclass[11pt, a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-tabla]{babel}
+\usepackage[a4paper, margin=2.5cm]{geometry}
+\usepackage{amsmath, amsfonts, amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning}
+\usepackage{hyperref}
+\usepackage{setspace}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=black,
+    citecolor=black,
+    urlcolor=blue,
+    pdftitle={Detector híbrido de phishing en correos electrónicos y URL - UNI}
+}
+
+\onehalfspacing
+
+% Marca en rojo lo que falta completar después de ejecutar el experimento.
+\newcommand{\pendiente}[1]{\textcolor{red}{[Pendiente: #1]}}
+
+% Las gráficas se buscan en la carpeta donde run.py guarda sus resultados.
+% Ejecutar: python -m phishing_hybrid.run --output-dir phishing_hybrid/informe/resultados
+\graphicspath{{resultados/}}
+\newcommand{\figuraresultado}[3]{%
+    \begin{figure}[H]
+        \centering
+        \IfFileExists{resultados/#1}{%
+            \includegraphics[width=#2\linewidth]{#1}%
+        }{%
+            \framebox[#2\linewidth][c]{\parbox[c][3cm][c]{0.8\linewidth}{\centering\small Falta \texttt{resultados/\detokenize{#1}}: ejecutar el experimento.}}%
+        }
+        \caption{#3}
+        \label{fig:#1}
+    \end{figure}%
+}
+
+\begin{document}
+
+% ----------------------------------------------------------------------
+% CARÁTULA
+% ----------------------------------------------------------------------
+\begin{titlepage}
+    \centering
+
+    {\bfseries\Large UNIVERSIDAD NACIONAL DE INGENIERÍA \par}
+    \vspace{0.3cm}
+    {\bfseries\large FACULTAD DE CIENCIAS \par}
+    {\large ESCUELA PROFESIONAL DE CIENCIA DE LA COMPUTACIÓN \par}
+
+    \vspace{1.2cm}
+
+    \IfFileExists{logo_uni.png}{%
+        \includegraphics[width=6cm]{logo_uni.png}%
+    }{%
+        \framebox[\linewidth][c]{\parbox[c][3.5cm][c]{3.5cm}{\centering \textbf{Sube logo\_uni.png}}}%
+    }
+
+    \vspace{1.0cm}
+
+    {\small CURSO: INTELIGENCIA ARTIFICIAL \par}
+
+    \vspace{0.8cm}
+
+    \rule{\linewidth}{0.5mm} \\[0.4cm]
+    {\bfseries\Large INFORME TÉCNICO: DETECTOR HÍBRIDO DE PHISHING EN CORREOS ELECTRÓNICOS Y URL \par}
+    \rule{\linewidth}{0.5mm} \\[1.5cm]
+
+    \begin{minipage}{0.8\textwidth}
+        \begin{center}
+            \textbf{INTEGRANTES:} \\[0.3cm]
+            Berdiales Díaz, Maurizio \\[0.15cm]
+            Valverde Gonzales, Yoshua Natanael \\[0.15cm]
+            Davila Santos, Aaron \\[0.15cm]
+            Poma Navarro, Walter \\[0.15cm]
+            Pumayauli Evangelista, Bryan \\[0.15cm]
+        \end{center}
+    \end{minipage}
+
+    \vfill
+
+    {\large Lima, Perú \par}
+    {\large 2026 \par}
+
+\end{titlepage}
+
+% ----------------------------------------------------------------------
+% RESUMEN E ÍNDICE
+% ----------------------------------------------------------------------
+\newpage
+\pagenumbering{roman}
+
+\begin{abstract}
+Este informe presenta un detector de \textit{phishing} que clasifica correos electrónicos como legítimos o fraudulentos usando dos fuentes de información: el texto del mensaje y las URL que contiene. El texto se representa con TF-IDF de palabras y la URL con TF-IDF de n-gramas de caracteres, ambos complementados con señales numéricas diseñadas a mano. Se comparan cinco modelos: tres regresiones logísticas de referencia, una red neuronal de dos ramas y la misma red combinada con un autoencoder entrenado solo con correos legítimos, cuyo error de reconstrucción actúa como señal de anomalía. Para evitar la fuga de datos, los conjuntos de entrenamiento, validación y prueba se separan por campaña, remitente o dominio, y todas las decisiones (umbral, peso de la anomalía, parada temprana) se toman con validación. La evaluación incluye precisión, sensibilidad, F1, ROC-AUC, PR-AUC y pruebas de robustez frente a modificaciones adversarias. Con 38\,963 correos reales del corpus CEAS 2008, la red de dos ramas alcanza en prueba un F1 de 0.992 y un ROC-AUC de 0.999, frente a 0.990 de la regresión logística solo con texto. El autoencoder no mejora el resultado (el peso elegido en validación es $\alpha=0$), y la prueba de robustez revela una debilidad clara: añadir un subdominio a la URL reduce la sensibilidad de 0.996 a 0.551.
+\end{abstract}
+
+\vspace{0.5cm}
+\noindent\textbf{Palabras clave:} phishing, procesamiento de lenguaje natural, TF-IDF, regresión logística, redes neuronales, autoencoder, detección de anomalías.
+
+\newpage
+\tableofcontents
+\newpage
+
+% ----------------------------------------------------------------------
+% CONTENIDO PRINCIPAL
+% ----------------------------------------------------------------------
+\pagenumbering{arabic}
+
+\section{Introducción}
+
+El \textit{phishing} es una técnica de ingeniería social en la que un atacante suplanta a una entidad de confianza (un banco, una tienda en línea, el área de TI de una empresa) para que la víctima entregue credenciales, ejecute código malicioso o realice pagos. El correo electrónico sigue siendo su canal principal.
+
+Los primeros filtros de correo usaban firmas estáticas, reglas heurísticas y listas negras de IP o dominios. Estas defensas fallan cuando el atacante cambia ligeramente el texto, ofusca los enlaces o registra un dominio nuevo, porque solo reconocen lo que ya han visto.
+
+El aprendizaje automático permite aprender patrones en lugar de enumerarlos. Un correo de \textit{phishing} suele dejar rastros en dos lugares: en el texto, con lenguaje de urgencia o amenaza (``su cuenta será suspendida'', ``verifique inmediatamente''), y en la URL, con dominios que imitan marcas, subdominios excesivos o direcciones IP. Este proyecto combina ambas fuentes en un solo detector y mide con cuidado cuánto aporta cada componente.
+
+\subsection{Objetivos}
+
+\textbf{Objetivo general:} construir y evaluar un clasificador que detecte correos de \textit{phishing} a partir de su texto y de sus URL, con un protocolo de evaluación que evite resultados inflados por fuga de datos.
+
+\textbf{Objetivos específicos:}
+\begin{enumerate}
+    \item Implementar un pipeline de preprocesamiento que limpie el correo y extraiga sus URL.
+    \item Representar el texto y la URL con TF-IDF y con señales numéricas interpretables.
+    \item Entrenar regresiones logísticas como modelos de referencia y compararlas con una red neuronal de dos ramas.
+    \item Evaluar si un autoencoder entrenado solo con correos legítimos mejora la detección al sumarse a la red.
+    \item Medir el rendimiento con métricas adecuadas para clases desbalanceadas y con pruebas de robustez.
+\end{enumerate}
+
+\section{Estado del Arte}
+
+La detección de \textit{phishing} en correo electrónico ha pasado por tres generaciones tecnológicas:
+
+\begin{enumerate}
+    \item \textbf{Reglas, firmas heurísticas y listas negras:} coincidencia con reglas prediseñadas (por ejemplo, términos como ``lotería'') y consulta de bases de reputación de IP y dominios. Funcionan bien contra amenazas conocidas, pero fallan ante ataques nuevos (\textit{zero-day}) o variaciones léxicas intencionadas.
+
+    \item \textbf{Aprendizaje automático clásico y NLP estadístico:} algoritmos como Naïve Bayes, SVM, regresión logística y Random Forest sobre representaciones Bag-of-Words o TF-IDF. Fette et al.~\cite{fette2007} mostraron que combinar señales del texto con señales estructurales del correo (por ejemplo, el número de enlaces o la presencia de IP en las URL) mejora la detección. En paralelo, Ma et al.~\cite{ma2009} demostraron que las características léxicas de una URL bastan para clasificar sitios maliciosos sin visitarlos.
+
+    \item \textbf{Aprendizaje profundo y \textit{transformers}:} redes recurrentes (LSTM, GRU) y modelos basados en atención como BERT~\cite{devlin2019}. Capturan relaciones semánticas largas, pero requieren más datos, más cómputo y suelen ser menos interpretables.
+\end{enumerate}
+
+A esto se suma la \textbf{detección de anomalías}: en lugar de aprender cómo es el \textit{phishing}, se aprende cómo es un correo normal y se marca lo que se aleja de ello. Los autoencoders~\cite{hinton2006} son una forma habitual de hacerlo.
+
+Este proyecto se ubica entre la segunda y la tercera generación. Mantiene TF-IDF y regresión logística por su bajo costo e interpretabilidad, y añade una red neuronal pequeña y un autoencoder, sin llegar a modelos preentrenados de gran escala.
+
+\section{Fundamento Teórico}
+
+\subsection{Preprocesamiento del texto}
+
+El texto de un correo contiene ruido (HTML, enlaces, espacios) que se limpia antes de vectorizarlo. El sistema aplica estos pasos:
+
+\begin{enumerate}
+    \item \textbf{Decodificación y limpieza de HTML:} se convierten las entidades HTML (por ejemplo, \texttt{\&amp;}) y se eliminan los bloques \texttt{<script>} y \texttt{<style>} y el resto de etiquetas.
+    \item \textbf{Abstracción de enlaces:} cada URL del cuerpo se reemplaza por el token \texttt{URLTOKEN}. Así el modelo de texto aprende que ``hay un enlace'' sin memorizar dominios concretos; las URL se analizan por separado.
+    \item \textbf{Normalización:} conversión a minúsculas, eliminación de tildes (\texttt{strip\_accents}) y unificación de espacios.
+    \item \textbf{Tokenización:} el texto se divide en palabras de dos o más caracteres alfanuméricos.
+\end{enumerate}
+
+No se eliminan palabras vacías (\textit{stop words}) ni se aplica lematización. La razón es que se usan bigramas, y expresiones como ``su cuenta'' o ``en su'' pierden sentido si se quitan los artículos y pronombres, que en \textit{phishing} suelen formar parte de las frases de presión. Además, el conjunto de datos mezcla español e inglés, y un lematizador depende del idioma. El efecto de añadir estos pasos queda como trabajo futuro.
+
+\subsection{Representación vectorial con TF-IDF}
+
+TF-IDF~\cite{salton1988} asigna a cada término $t$ de un documento $d$ un peso alto si aparece mucho en ese documento y poco en el resto. El sistema usa la variante de scikit-learn~\cite{pedregosa2011} con frecuencia sublineal e IDF suavizado:
+
+\begin{equation}
+\text{tfidf}(t,d) = \bigl(1 + \ln \text{tf}(t,d)\bigr) \cdot \left( \ln\frac{1 + n}{1 + \text{df}(t)} + 1 \right)
+\end{equation}
+
+donde $\text{tf}(t,d)$ es el número de apariciones de $t$ en $d$, $n$ el número de documentos de entrenamiento y $\text{df}(t)$ el número de documentos que contienen $t$. Cada vector se normaliza después con norma L2.
+
+Se usan dos vectorizadores:
+\begin{itemize}
+    \item \textbf{Texto:} unigramas y bigramas de palabras, hasta 1\,400 términos.
+    \item \textbf{URL:} n-gramas de 3 a 5 \emph{caracteres}, hasta 700 términos. Trabajar con caracteres permite reconocer fragmentos como \texttt{login} o \texttt{verif} dentro de un dominio aunque no estén separados por espacios.
+\end{itemize}
+
+\subsection{Características léxicas diseñadas a mano}
+
+Además de TF-IDF se calculan 31 señales numéricas que un analista de seguridad revisaría.
+
+\textbf{Del texto (12):} longitud en caracteres y en palabras, número de URL, mayúsculas, signos \texttt{!}, \texttt{\$} y \texttt{\%}, cantidad de términos de presión (``urgente'', ``inmediatamente'', \textit{verify}, \textit{suspend}), presencia de etiquetas sospechosas, diversidad léxica (palabras únicas entre palabras totales), saltos de línea y dígitos.
+
+\textbf{De la URL (19):} longitud, entropía de Shannon, número de puntos y de subdominios, dígitos, guiones, caracteres especiales (\texttt{@ \% \_ = \& ? +}), si el host es una IP, si usa un acortador conocido, si contiene punycode (\texttt{xn--}), términos sospechosos en la ruta o en el host, presencia de \texttt{@}, si no usa HTTPS, longitud de la consulta, dígitos en el host, profundidad de la ruta, dobles barras y si imita una marca conocida (por ejemplo, \texttt{paypal-login}).
+
+La entropía de Shannon mide qué tan aleatoria es la cadena; las URL generadas automáticamente suelen tener entropía alta:
+\begin{equation}
+H(s) = -\sum_{c} p_c \log_2 p_c
+\end{equation}
+donde $p_c$ es la frecuencia relativa del carácter $c$ en la cadena $s$.
+
+Todas estas señales se estandarizan (media 0, desviación 1) con los parámetros del conjunto de entrenamiento.
+
+\subsection{Regresión logística}
+
+Es un clasificador lineal que estima la probabilidad de la clase positiva con la función sigmoide:
+\begin{equation}
+P(y=1 \mid \mathbf{x}) = \sigma(\mathbf{w}^\top \mathbf{x} + b) = \frac{1}{1 + e^{-(\mathbf{w}^\top \mathbf{x} + b)}}
+\end{equation}
+Funciona bien con matrices de alta dimensión y dispersas como las de TF-IDF, y sus pesos son interpretables. Se usa con pesos de clase balanceados, que multiplican la pérdida de cada ejemplo por el inverso de la frecuencia de su clase.
+
+\subsection{Red neuronal de dos ramas}
+
+Un perceptrón multicapa (MLP) aplica capas lineales seguidas de funciones de activación no lineales. Aquí se usa ReLU, $\text{ReLU}(z) = \max(0, z)$. La red tiene dos entradas: una rama procesa el vector del texto y otra el de la URL; sus salidas se concatenan y pasan por una capa común que produce un único valor $z$, el \textit{logit}. La probabilidad se obtiene con $\sigma(z)$.
+
+Para entrenarla se minimiza la entropía cruzada binaria ponderada:
+\begin{equation}
+\mathcal{L} = -\frac{1}{N} \sum_{i=1}^{N} \Bigl[ w_{+}\, y_i \log \sigma(z_i) + (1 - y_i) \log\bigl(1 - \sigma(z_i)\bigr) \Bigr], \qquad w_{+} = \frac{N_{\text{neg}}}{N_{\text{pos}}}
+\end{equation}
+El peso $w_{+}$ compensa el desbalance de clases. La optimización usa AdamW~\cite{loshchilov2019}, una variante de Adam~\cite{kingma2015} con regularización por decaimiento de pesos desacoplado. Se añade \textit{dropout}~\cite{srivastava2014}, que apaga neuronas al azar durante el entrenamiento para reducir el sobreajuste, y parada temprana~\cite{prechelt1998}: el entrenamiento se detiene cuando la pérdida de validación deja de mejorar y se recuperan los mejores pesos.
+
+\subsection{Autoencoder para detección de anomalías}
+
+Un autoencoder~\cite{hinton2006} es una red que aprende a reproducir su entrada pasando por una capa intermedia más pequeña (cuello de botella). Si se entrena solo con correos legítimos, aprende a reconstruir bien lo ``normal'' y reconstruye peor lo que se aleja de ello. El error de reconstrucción sirve entonces como puntuación de anomalía:
+\begin{equation}
+e(\mathbf{x}) = \frac{1}{d} \sum_{j=1}^{d} \bigl( x_j - \hat{x}_j \bigr)^2
+\end{equation}
+donde $\hat{\mathbf{x}}$ es la reconstrucción y $d$ el número de características.
+
+\subsection{Fusión de la red y el autoencoder}
+
+El error se estandariza de forma robusta con la mediana y el rango intercuartílico (IQR) del conjunto de validación, y se suma al logit de la red con un peso $\alpha$:
+\begin{equation}
+z_{\text{final}} = z_{\text{red}} + \alpha \cdot \frac{e - \text{mediana}(e)}{\text{IQR}(e)}
+\end{equation}
+Si $\alpha = 0$ el autoencoder no influye. El valor de $\alpha$ se elige en validación.
+
+\subsection{Fuga de datos}
+
+Hay fuga de datos cuando información del conjunto de prueba influye en el entrenamiento, lo que produce métricas optimistas que no se repiten en la práctica~\cite{kaufman2012}. En \textit{phishing} es frecuente porque una misma campaña envía muchos correos casi idénticos: si unos quedan en entrenamiento y otros en prueba, el modelo solo tiene que recordarlos. Para evitarlo, los correos de un mismo grupo (campaña, remitente o dominio) deben quedar en un solo conjunto, y todo lo que se ajusta (vocabularios, escaladores, umbral) debe calcularse sin ver la prueba.
+
+\subsection{Métricas de evaluación}
+
+Sean VP, FP, VN y FN los verdaderos positivos, falsos positivos, verdaderos negativos y falsos negativos, tomando \textit{phishing} como clase positiva:
+
+\begin{equation}
+\text{Precisión} = \frac{VP}{VP + FP} \qquad
+\text{Sensibilidad} = \frac{VP}{VP + FN} \qquad
+F_1 = \frac{2 \cdot \text{Precisión} \cdot \text{Sensibilidad}}{\text{Precisión} + \text{Sensibilidad}}
+\end{equation}
+
+\begin{itemize}
+    \item \textbf{Precisión:} de los correos marcados como \textit{phishing}, cuántos lo eran. Un valor bajo significa que se bloquean correos legítimos.
+    \item \textbf{Sensibilidad (\textit{recall}):} de los correos de \textit{phishing} reales, cuántos se detectaron. En seguridad es la métrica que más importa no descuidar.
+    \item \textbf{F1:} media armónica de las dos anteriores.
+    \item \textbf{ROC-AUC:} probabilidad de que el modelo asigne mayor puntuación a un correo de \textit{phishing} que a uno legítimo elegidos al azar. No depende del umbral.
+    \item \textbf{PR-AUC:} área bajo la curva precisión-sensibilidad. Es más informativa que ROC-AUC cuando la clase positiva es minoritaria~\cite{saito2015}.
+\end{itemize}
+
+La exactitud (\textit{accuracy}) no se usa como métrica principal: si el 95\,\% de los correos son legítimos, un modelo que nunca detecta nada obtiene 95\,\%.
+
+\section{Metodología}
+
+\subsection{Arquitectura del sistema}
+
+El sistema está implementado en Python con scikit-learn~\cite{pedregosa2011} y PyTorch~\cite{paszke2019}. La Figura~\ref{fig:pipeline} resume el flujo y la Tabla~\ref{tab:modulos} los módulos.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    node distance=0.55cm and 0.5cm,
+    caja/.style={draw, rounded corners, align=center, font=\small, minimum height=0.9cm, text width=4cm},
+    final/.style={caja, very thick, fill=blue!8},
+    flecha/.style={-{Stealth}, thick}
+]
+\node[caja, text width=9cm] (datos) {Datos: CSV de correos y/o URL\\o 600 correos sintéticos};
+\node[caja, text width=9cm, below=of datos] (split) {Limpieza y división por grupos\\entrenamiento 60\,\% · validación 20\,\% · prueba 20\,\%};
+\node[caja, below=1cm of split, xshift=-4.5cm] (ftexto) {Texto\\TF-IDF de palabras\\+ 12 señales};
+\node[caja, below=1cm of split] (furl) {URL\\TF-IDF de caracteres\\+ 19 señales};
+\node[caja, below=1cm of split, xshift=4.5cm] (fnum) {Señales numéricas\\31 valores\\estandarizados};
+\node[caja, below=1cm of ftexto] (log) {Regresión logística ×3\\(referencia)};
+\node[caja, below=1cm of furl] (red) {Red neuronal\\de dos ramas};
+\node[caja, below=1cm of fnum] (ae) {Autoencoder\\(solo legítimos)};
+\node[final, below=of red, xshift=2.25cm] (fus) {Fusión\\$z_{\text{red}} + \alpha \cdot z_{\text{error}}$};
+\node[caja, below=of fus] (umb) {Umbral y $\alpha$\\elegidos en validación};
+\node[caja, text width=13cm, below=of umb, xshift=-2.25cm] (eval) {Evaluación en prueba: métricas, comparación de modelos y pruebas de robustez};
+
+\draw[flecha] (datos) -- (split);
+\draw[flecha] (split.south) -- ++(0,-0.4) -| (ftexto.north);
+\draw[flecha] (split.south) -- (furl.north);
+\draw[flecha] (split.south) -- ++(0,-0.4) -| (fnum.north);
+% Texto y URL alimentan a la vez a la regresión logística y a la red.
+\draw[thick] (ftexto.south) -- ++(0,-0.5) coordinate (bus1);
+\draw[thick] (furl.south) -- ++(0,-0.5) coordinate (bus2);
+\draw[thick] (bus1) -- (bus2);
+\draw[flecha] (bus1) -- (log.north);
+\draw[flecha] (bus2) -- (red.north);
+\draw[flecha] (fnum) -- (ae);
+\draw[flecha] (red.south) |- node[pos=0.25, left, font=\footnotesize] {logit} (fus.west);
+\draw[flecha] (ae.south) |- node[pos=0.25, right, font=\footnotesize] {error} (fus.east);
+\draw[flecha] (fus) -- (umb);
+\draw[flecha] (umb) -- (umb |- eval.north);
+\draw[flecha] (log.south) -- (log |- eval.north);
+\end{tikzpicture}
+\caption{Flujo del sistema. La caja resaltada es el modelo final.}
+\label{fig:pipeline}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Módulos del código fuente.}
+\label{tab:modulos}
+\begin{tabularx}{\linewidth}{>{\ttfamily}l X}
+\toprule
+\textnormal{\textbf{Archivo}} & \textbf{Responsabilidad} \\
+\midrule
+config.py & Hiperparámetros y modo de ejecución rápida. \\
+data.py & Lectura de CSV, normalización de etiquetas, limpieza, datos sintéticos y división por grupos. \\
+features.py & TF-IDF de texto y URL y cálculo de las 31 señales numéricas. \\
+models.py & Regresión logística, red de dos ramas, autoencoder y sus bucles de entrenamiento. \\
+evaluation.py & Selección de umbral, métricas, fusión con el autoencoder y gráficas. \\
+run.py & Orquesta el experimento completo y exporta resultados. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Datos}
+
+El programa acepta uno o dos archivos CSV: uno de correos (asunto, cuerpo, remitente, etiqueta) y otro de URL (URL y etiqueta). Las etiquetas pueden escribirse como \texttt{1}/\texttt{0} o en texto (\texttt{phishing}, \texttt{spam}, \texttt{legitimate}, \texttt{ham}, entre otras). Las URL que aparecen dentro del cuerpo se extraen automáticamente con una expresión regular. Se eliminan los registros duplicados y se exige un mínimo de 30 ejemplos con ambas clases.
+
+Si no se entregan datos, el programa genera 600 correos sintéticos (mitad \textit{phishing}, mitad legítimos) a partir de plantillas en español con dominios ficticios \texttt{.example}. Estos datos solo sirven para verificar que el pipeline funciona: son tan regulares que cualquier modelo los separa casi sin error.
+
+\textbf{Conjunto de datos real utilizado:} CEAS 2008 (\texttt{CEAS\_08.csv}), tomado de la colección \textit{Phishing Email Curated Datasets} publicada en Zenodo (registro 8339691, licencia CC BY 4.0). Contiene correos en inglés del concurso anti-spam CEAS 2008, con las columnas \texttt{sender}, \texttt{receiver}, \texttt{date}, \texttt{subject}, \texttt{body}, \texttt{label} y \texttt{urls}. El archivo tiene 39\,154 filas; tras eliminar duplicados quedan 38\,963 correos: 17\,289 legítimos (etiqueta 0) y 21\,674 de \textit{spam} o \textit{phishing} (etiqueta 1). Como el corpus no trae campaña, el grupo de cada correo es su remitente (\texttt{sender}). Las URL se extraen del cuerpo; alrededor del 68\,\% de los correos de cada clase contiene al menos una.
+
+Una advertencia importante: la etiqueta 1 de CEAS 2008 marca \textit{spam} en general (publicidad, fármacos, títulos falsos, etc.), no solo \textit{phishing}. Por eso el problema que se resuelve es más amplio y, en parte, más fácil que detectar \textit{phishing} puro.
+
+\subsection{División sin fuga de datos}
+
+Cada registro recibe un grupo: la campaña si el CSV la trae; si no, el remitente; si no, el dominio de la URL; y como último recurso, un identificador por fila. La división se hace con \texttt{GroupShuffleSplit} en dos pasos (primero prueba, luego validación), de modo que ningún grupo aparece en dos conjuntos.
+
+Como la división por grupos no controla el tamaño exacto ni el balance de clases, se generan 160 divisiones candidatas y se elige la que mejor cumple tres condiciones: ambas clases presentes en los tres conjuntos, proporciones cercanas a 60/20/20 y proporción de \textit{phishing} similar en los tres. El vocabulario TF-IDF y los escaladores se ajustan solo con el conjunto de entrenamiento.
+
+\subsection{Modelos y configuración}
+
+Se entrenan cinco modelos:
+\begin{enumerate}
+    \item \texttt{text\_only}: regresión logística solo con las características del texto.
+    \item \texttt{url\_only}: regresión logística solo con las de la URL.
+    \item \texttt{logistic\_baseline}: regresión logística con ambas.
+    \item \texttt{hybrid\_neural}: red de dos ramas.
+    \item \texttt{hybrid\_autoencoder}: red de dos ramas fusionada con el autoencoder (modelo final).
+\end{enumerate}
+
+La red tiene una capa de 48 neuronas por rama, una capa común de 96 y una salida. El autoencoder tiene la forma $31 \rightarrow 16 \rightarrow 8 \rightarrow 16 \rightarrow 31$. La Tabla~\ref{tab:hiper} recoge los hiperparámetros.
+
+\begin{table}[H]
+\centering
+\caption{Hiperparámetros por defecto (entre paréntesis, los del modo rápido \texttt{--quick}).}
+\label{tab:hiper}
+\begin{tabular}{l l}
+\toprule
+\textbf{Parámetro} & \textbf{Valor} \\
+\midrule
+Términos TF-IDF de texto & 1\,400 (500) \\
+Términos TF-IDF de URL & 700 (300) \\
+Neuronas de la capa común & 96 (48) \\
+\textit{Dropout} & 0.25 \\
+Tasa de aprendizaje inicial & 0.001 \\
+Decaimiento de pesos (AdamW) & 0.0001 \\
+Tamaño de lote & 64 \\
+Épocas máximas de la red & 35 (12) \\
+Paciencia de parada temprana & 7 (4) \\
+Reducción de la tasa de aprendizaje & ×0.5 tras 2 épocas sin mejora \\
+Épocas del autoencoder & 30 (10) \\
+Semilla & 42 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Selección del umbral y de la fusión}
+
+Ningún modelo usa el umbral fijo de 0.5. Para cada uno se recorre la curva precisión-sensibilidad en validación y se elige el umbral que maximiza F1. En el modelo final se prueban $\alpha \in \{0,\ 0.1,\ 0.25,\ 0.5,\ 1,\ 2\}$ y se elige el que da mayor F1 en validación (en caso de empate, mayor PR-AUC y luego menor $\alpha$). El conjunto de prueba solo se usa una vez, al final.
+
+\subsection{Pruebas de robustez}
+
+Para estimar cómo responde el modelo final ante un atacante que intenta evadirlo, se modifica el conjunto de prueba de cuatro formas y se vuelve a evaluar con el mismo umbral:
+\begin{enumerate}
+    \item \textbf{Ofuscación de URL:} \texttt{https://} pasa a \texttt{hxxps://} y cada punto a \texttt{[.]}.
+    \item \textbf{Subdominio adicional:} se antepone \texttt{verify.notice.} al host.
+    \item \textbf{Paráfrasis léxica:} las palabras \textit{urgent}, \textit{immediately}, \textit{verify}, \textit{confirm} y \textit{suspend} se reemplazan por \textit{please review}.
+    \item \textbf{Presión en legítimos:} se añade ``URGENT: limited offer, please act today.'' al inicio de los correos legítimos, para medir los falsos positivos.
+\end{enumerate}
+
+\section{Resultados}
+
+Los resultados corresponden a una ejecución con la configuración por defecto (sin \texttt{--quick}) y semilla 42, lanzada desde la carpeta que contiene a \texttt{phishing\_hybrid}:
+
+{\small
+\begin{verbatim}
+python -m phishing_hybrid.run --emails-csv datos/CEAS_08.csv
+       --output-dir phishing_hybrid/informe/resultados
+\end{verbatim}
+}
+
+\subsection{Descripción de la división}
+
+\begin{table}[H]
+\centering
+\caption{Tamaño de cada conjunto tras la división por remitente.}
+\label{tab:division}
+\begin{tabular}{l r r}
+\toprule
+\textbf{Conjunto} & \textbf{Correos} & \textbf{Remitentes distintos} \\
+\midrule
+Entrenamiento & 23\,220 (59.6\,\%) & 14\,642 \\
+Validación & 7\,971 (20.5\,\%) & 4\,881 \\
+Prueba & 7\,772 (19.9\,\%) & 4\,881 \\
+\midrule
+Total & 38\,963 & 24\,404 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Ningún remitente aparece en dos conjuntos. El conjunto de prueba tiene 3\,460 correos legítimos y 4\,312 de \textit{spam} (55\,\%), una proporción similar a la del total (56\,\%).
+
+\subsection{Comparación de modelos}
+
+\begin{table}[H]
+\centering
+\caption{Métricas en el conjunto de prueba (umbral elegido en validación).}
+\label{tab:resultados}
+\small
+\begin{tabular}{l c c c c c}
+\toprule
+\textbf{Modelo} & \textbf{Precisión} & \textbf{Sensibilidad} & \textbf{F1} & \textbf{ROC-AUC} & \textbf{PR-AUC} \\
+\midrule
+Regresión logística (texto) & \textbf{0.990} & 0.991 & 0.990 & 0.999 & 0.999 \\
+Regresión logística (URL) & 0.764 & 0.988 & 0.862 & 0.928 & 0.919 \\
+Regresión logística (ambos) & 0.970 & 0.994 & 0.982 & 0.999 & 0.999 \\
+Red de dos ramas & 0.988 & \textbf{0.996} & \textbf{0.992} & \textbf{0.999} & \textbf{1.000} \\
+Red + autoencoder & 0.988 & 0.996 & 0.992 & 0.999 & 1.000 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+El mejor modelo es la red de dos ramas, con F1 de 0.992: en prueba comete 52 falsos positivos y 19 falsos negativos sobre 7\,772 correos. Su ventaja sobre la regresión logística solo con texto (F1 0.990, 45 FP y 39 FN) es pequeña: reduce los falsos negativos a la mitad a cambio de algunos falsos positivos más.
+
+\begin{itemize}
+    \item \textbf{El texto domina.} La regresión logística con solo texto ya está muy cerca del mejor modelo. Con solo la URL el F1 cae a 0.862, y su precisión de 0.764 indica que marca como sospechosos muchos correos legítimos (1\,314 FP): una URL por sí sola dice poco, y casi un tercio de los correos no tiene ninguna.
+    \item \textbf{Juntar texto y URL en una regresión logística empeora} respecto a solo texto (0.982 frente a 0.990). Al concatenar ambos bloques, las características de URL añaden ruido que el modelo lineal no logra ignorar. La red, en cambio, procesa cada fuente en su propia rama antes de combinarlas y sí obtiene una ligera mejora.
+    \item \textbf{El autoencoder no aporta.} En validación, el F1 es el mismo con $\alpha=0$ y $\alpha=0.1$ (0.9957) y empeora a partir de $\alpha=0.25$; el criterio de desempate elige $\alpha=0$, así que el modelo final es la propia red y las dos últimas filas coinciden. Con 31 señales numéricas, el error de reconstrucción no añade información que la red no tenga ya.
+\end{itemize}
+
+La red se detuvo en la época 9 de 35 por parada temprana: la pérdida de validación fue mínima en la época 2 (0.0249) y no mejoró en las 7 siguientes, mientras la de entrenamiento seguía bajando, señal de que más épocas solo llevarían a sobreajuste. Se conservan los pesos de la mejor época.
+
+\figuraresultado{ablation.png}{0.75}{F1 en prueba de los cinco modelos.}
+\figuraresultado{precision_recall.png}{0.6}{Curvas precisión-sensibilidad en prueba.}
+\figuraresultado{confusion_matrix.png}{0.5}{Matriz de confusión del modelo final en prueba.}
+
+\subsection{Entrenamiento y calibración}
+
+\figuraresultado{loss_curve.png}{0.7}{Pérdida de entrenamiento y de validación por época de la red de dos ramas.}
+\figuraresultado{threshold_calibration.png}{0.65}{Precisión, sensibilidad y F1 en validación según el umbral.}
+\figuraresultado{probability_calibration.png}{0.5}{Calibración de las probabilidades del modelo final.}
+\figuraresultado{reconstruction_error.png}{0.65}{Distribución del error de reconstrucción del autoencoder en prueba.}
+
+\subsection{Robustez}
+
+\begin{table}[H]
+\centering
+\caption{Métricas del modelo final ante modificaciones del conjunto de prueba.}
+\label{tab:robustez}
+\begin{tabular}{l c c c c}
+\toprule
+\textbf{Prueba} & \textbf{Precisión} & \textbf{Sensibilidad} & \textbf{F1} & \textbf{FP} \\
+\midrule
+Sin modificar (referencia) & 0.988 & 0.996 & 0.992 & 52 \\
+Ofuscación de URL & 0.991 & 0.996 & 0.994 & 40 \\
+Subdominio adicional & 1.000 & \textbf{0.551} & \textbf{0.711} & 0 \\
+Paráfrasis léxica & 0.988 & 0.995 & 0.992 & 50 \\
+Presión en legítimos & -- & -- & -- & 18 de 3\,460 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{itemize}
+    \item \textbf{Subdominio adicional} es la modificación que más daño hace: la sensibilidad cae de 0.996 a 0.551, es decir, casi la mitad del \textit{spam} pasa sin ser detectado (1\,935 FN). El resultado es contraintuitivo, porque \texttt{verify.notice.} debería parecer más sospechoso. Una explicación probable es que en CEAS 2008 los correos legítimos (listas universitarias, foros, organizaciones) suelen enlazar a hosts con varios subdominios, mientras que el \textit{spam} usa dominios cortos; el modelo habría aprendido esa correlación y no el significado de las palabras del host. Es un ejemplo de \emph{atajo} aprendido: una regla que funciona en los datos pero que un atacante puede explotar con un cambio trivial.
+    \item \textbf{Ofuscación de URL} y \textbf{paráfrasis léxica} casi no afectan. La primera incluso reduce un poco los falsos positivos, y la segunda muestra que el modelo no depende de las cinco palabras de urgencia sustituidas.
+    \item \textbf{Presión en legítimos:} al añadir ``URGENT: limited offer, please act today.'' a los 3\,460 correos legítimos de prueba, solo 18 se clasifican como \textit{spam} (0.5\,\%). La precisión y la sensibilidad no se definen en esta prueba porque no contiene correos positivos.
+\end{itemize}
+
+\section{Discusión y limitaciones}
+
+\begin{itemize}
+    \item \textbf{Etiqueta de \textit{spam}, no de \textit{phishing}:} CEAS 2008 mezcla \textit{phishing} con publicidad no deseada. Las métricas cercanas a 0.99 reflejan que el \textit{spam} de 2008 es fácil de reconocer por su vocabulario, y no deben leerse como el rendimiento esperado frente a \textit{phishing} moderno y dirigido.
+    \item \textbf{Datos sintéticos:} los resultados con los 600 correos generados no representan el rendimiento real; solo validan que el código funciona.
+    \item \textbf{Representación superficial:} TF-IDF no capta sinónimos ni el significado de frases nuevas. Un atacante que reescriba el mensaje con otras palabras puede evadir el modelo de texto, como intenta medir la prueba de paráfrasis.
+    \item \textbf{Señales inactivas:} tres de las 12 señales de texto no aportan información en la implementación actual. El conteo de URL y el de saltos de línea siempre valen cero, porque se calculan sobre el texto ya limpio, y la detección de etiquetas HTML también se calcula después de eliminarlas, por lo que solo responde a palabras que contienen \texttt{form}, como ``formulario''.
+    \item \textbf{Sin despliegue:} el programa entrena y evalúa, pero no guarda el modelo ni ofrece una función para clasificar un correo nuevo.
+    \item \textbf{Validación temporal:} la división por grupos evita la fuga entre campañas, pero no simula el paso del tiempo. Un modelo entrenado con correos de un año puede rendir peor con los del siguiente.
+\end{itemize}
+
+Al revisar los 71 errores del modelo final en prueba (\texttt{error\_analysis.csv}) aparecen dos patrones:
+\begin{itemize}
+    \item \textbf{Falsos positivos (52):} correos legítimos con rasgos comerciales o automáticos. Por ejemplo, notificaciones del sitio de subastas Trade Me (``A request from a Trade Me member'', ``your auction has closed''), que mencionan ofertas, números de subasta y avisos de seguridad, igual que el \textit{spam}. También hay mensajes personales breves con poco texto para decidir.
+    \item \textbf{Falsos negativos (19):} \textit{spam} redactado como un boletín o mensaje legítimo: notificaciones falsas de entrega fallida, boletines de ofertas o anuncios de títulos universitarios. El más grave es un correo de \textit{phishing} que suplanta al banco Lloyds TSB (``Update and verify your information''), al que el modelo asigna una probabilidad de solo 0.012. Muestra el límite de un modelo entrenado mayoritariamente con \textit{spam}: un \textit{phishing} bien escrito no se parece al \textit{spam} típico.
+\end{itemize}
+
+\section{Conclusiones y trabajo futuro}
+
+Se implementó y evaluó con 38\,963 correos reales un detector que combina el texto del correo y sus URL. Las conclusiones principales son:
+\begin{enumerate}
+    \item \textbf{El texto es la fuente principal.} Una regresión logística con TF-IDF del texto alcanza F1 de 0.990; las URL solas llegan a 0.862.
+    \item \textbf{La URL aporta poco, y solo si se integra bien.} Concatenarla al texto en un modelo lineal empeora el resultado; la red de dos ramas la aprovecha y obtiene el mejor F1 (0.992), con la mitad de falsos negativos que el modelo de solo texto.
+    \item \textbf{El autoencoder no mejora la detección} en este conjunto: el peso de la anomalía elegido en validación es cero.
+    \item \textbf{El modelo es robusto a cambios de palabras y a la ofuscación de URL, pero frágil ante un subdominio añadido}, que reduce la sensibilidad al 55\,\%. Parte de lo aprendido sobre las URL son correlaciones del conjunto de datos y no reglas generales.
+    \item \textbf{La división por remitente es necesaria} para que las métricas sean creíbles, pero no basta: el corpus de 2008 y su etiqueta de \textit{spam} hacen que el problema sea más fácil que el \textit{phishing} actual.
+\end{enumerate}
+
+Como trabajo futuro se propone:
+\begin{itemize}
+    \item Comparar con Random Forest y con un modelo preentrenado tipo BERT~\cite{devlin2019}.
+    \item Medir el efecto de eliminar palabras vacías y de lematizar.
+    \item Corregir las señales de texto inactivas, calculándolas sobre el correo original antes de la limpieza.
+    \item Guardar el modelo entrenado y exponer una función de predicción para correos individuales.
+    \item Evaluar con una división temporal y con correos recientes, en especial con corpus de \textit{phishing} puro como el de Nazario.
+    \item Entrenar con variantes de URL modificadas (aumentación de datos) para reducir la dependencia del número de subdominios.
+\end{itemize}
+
+\section{Uso de datos reales}
+\label{sec:datos-reales}
+
+El código no necesita cambios para usar datos reales: basta con un CSV que tenga una columna de etiqueta y, para correos, columnas de asunto y cuerpo. Las fuentes públicas más usadas son:
+\begin{itemize}
+    \item \textbf{Correos de \textit{phishing}:} el corpus de \textit{phishing} de Jose Nazario y el conjunto CEAS 2008.
+    \item \textbf{Correos legítimos:} el corpus de Enron y el SpamAssassin Public Corpus (mensajes \textit{ham}).
+    \item \textbf{URL:} PhiUSIIL Phishing URL Dataset~\cite{prasad2024}, disponible en el repositorio UCI. En este conjunto la etiqueta 1 corresponde a URL \emph{legítimas}, por lo que debe invertirse antes de usarlo.
+\end{itemize}
+
+Hay que verificar que la columna de etiqueta signifique 1 = \textit{phishing}, que exista una columna de remitente o campaña para que la división por grupos tenga sentido, y documentar en este informe la fuente, la fecha de descarga y el número de ejemplos por clase.
+
+% ----------------------------------------------------------------------
+% REFERENCIAS
+% ----------------------------------------------------------------------
+\begin{thebibliography}{99}
+
+\bibitem{devlin2019} J. Devlin, M.-W. Chang, K. Lee y K. Toutanova, ``BERT: Pre-training of deep bidirectional transformers for language understanding'', en \textit{Proc. NAACL-HLT}, 2019, pp. 4171--4186.
+
+\bibitem{fette2007} I. Fette, N. Sadeh y A. Tomasic, ``Learning to detect phishing emails'', en \textit{Proc. 16th International Conference on World Wide Web (WWW)}, 2007, pp. 649--656.
+
+\bibitem{hinton2006} G. E. Hinton y R. R. Salakhutdinov, ``Reducing the dimensionality of data with neural networks'', \textit{Science}, vol. 313, no. 5786, pp. 504--507, 2006.
+
+\bibitem{kaufman2012} S. Kaufman, S. Rosset, C. Perlich y O. Stitelman, ``Leakage in data mining: Formulation, detection, and avoidance'', \textit{ACM Transactions on Knowledge Discovery from Data}, vol. 6, no. 4, 2012.
+
+\bibitem{kingma2015} D. P. Kingma y J. Ba, ``Adam: A method for stochastic optimization'', en \textit{Proc. ICLR}, 2015.
+
+\bibitem{loshchilov2019} I. Loshchilov y F. Hutter, ``Decoupled weight decay regularization'', en \textit{Proc. ICLR}, 2019.
+
+\bibitem{ma2009} J. Ma, L. K. Saul, S. Savage y G. M. Voelker, ``Beyond blacklists: Learning to detect malicious web sites from suspicious URLs'', en \textit{Proc. 15th ACM SIGKDD}, 2009, pp. 1245--1254.
+
+\bibitem{paszke2019} A. Paszke et al., ``PyTorch: An imperative style, high-performance deep learning library'', en \textit{Advances in Neural Information Processing Systems 32}, 2019.
+
+\bibitem{pedregosa2011} F. Pedregosa et al., ``Scikit-learn: Machine learning in Python'', \textit{Journal of Machine Learning Research}, vol. 12, pp. 2825--2830, 2011.
+
+\bibitem{prasad2024} A. Prasad y S. Chandra, ``PhiUSIIL: A diverse security profile empowered phishing URL detection framework based on similarity index and incremental learning'', \textit{Computers \& Security}, vol. 136, 103545, 2024.
+
+\bibitem{prechelt1998} L. Prechelt, ``Early stopping — but when?'', en \textit{Neural Networks: Tricks of the Trade}, Springer, 1998, pp. 55--69.
+
+\bibitem{saito2015} T. Saito y M. Rehmsmeier, ``The precision-recall plot is more informative than the ROC plot when evaluating binary classifiers on imbalanced datasets'', \textit{PLOS ONE}, vol. 10, no. 3, e0118432, 2015.
+
+\bibitem{salton1988} G. Salton y C. Buckley, ``Term-weighting approaches in automatic text retrieval'', \textit{Information Processing \& Management}, vol. 24, no. 5, pp. 513--523, 1988.
+
+\bibitem{srivastava2014} N. Srivastava, G. Hinton, A. Krizhevsky, I. Sutskever y R. Salakhutdinov, ``Dropout: A simple way to prevent neural networks from overfitting'', \textit{Journal of Machine Learning Research}, vol. 15, pp. 1929--1958, 2014.
+
+\end{thebibliography}
+
+\end{document}

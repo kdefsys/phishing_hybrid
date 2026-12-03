@@ -1,0 +1,49 @@
+{
+  "configuration": {
+    "seed": 42,
+    "output_dir": "phishing_hybrid\\informe\\resultados",
+    "email_csv": "datos\\CEAS_08.csv",
+    "url_csv": null,
+    "quick": false,
+    "test_size": 0.2,
+    "validation_size": 0.2,
+    "text_max_features": 1400,
+    "url_max_features": 700,
+    "batch_size": 64,
+    "hidden_dim": 96,
+    "dropout": 0.25,
+    "learning_rate": 0.001,
+    "weight_decay": 0.0001,
+    "max_epochs": 35,
+    "patience": 7,
+    "autoencoder_epochs": 30
+  },
+  "dataset_rows": 38963,
+  "class_counts": {
+    "0": 17289,
+    "1": 21674
+  },
+  "split_sizes": {
+    "train": 23220,
+    "validation": 7971,
+    "test": 7772
+  },
+  "group_counts": {
+    "train": 14642,
+    "validation": 4881,
+    "test": 4881
+  },
+  "selected_anomaly_alpha": 0.0,
+  "selected_thresholds": {
+    "text_only": 0.5702105323167905,
+    "url_only": 0.4629549080619217,
+    "logistic_baseline": 0.4846792126738646,
+    "hybrid_neural": 0.3378589451313019,
+    "hybrid_autoencoder": 0.3378589451313019
+  },
+  "pca_train_explained_variance_ratio": [
+    0.23055744171142578,
+    0.11915305256843567
+  ],
+  "synthetic_data_used": false
+}

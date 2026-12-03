@@ -121,7 +121,7 @@ def run(config: Config) -> pd.DataFrame:
     stress_rows = []
     for variant, stressed in _stress_variants(test).items():
         tx, ux, numeric = builder.transform(stressed)
-        _, stressed_logits = predict_hybrid(hybrid, tx, ux, config.batch_size)
+        stressed_logits, _ = predict_hybrid(hybrid, tx, ux, config.batch_size)
         stressed_errors = reconstruction_errors(autoencoder, numeric)
         stressed_fused = anomaly_probabilities(stressed_logits, stressed_errors, error_median, error_scale, alpha)
         stress_y = stressed["label"].to_numpy(dtype=np.int64)
