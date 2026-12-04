@@ -450,7 +450,7 @@ El mejor modelo es la red de dos ramas, con F1 de 0.992: en prueba comete 52 fal
     \item \textbf{El autoencoder no aporta.} En validación, el F1 es el mismo con $\alpha=0$ y $\alpha=0.1$ (0.9957) y empeora a partir de $\alpha=0.25$; el criterio de desempate elige $\alpha=0$, así que el modelo final es la propia red y las dos últimas filas coinciden. Con 31 señales numéricas, el error de reconstrucción no añade información que la red no tenga ya.
 \end{itemize}
 
-La red se detuvo en la época 9 de 35 por parada temprana: la pérdida de validación fue mínima en la época 2 (0.0249) y no mejoró en las 7 siguientes, mientras la de entrenamiento seguía bajando, señal de que más épocas solo llevarían a sobreajuste. Se conservan los pesos de la mejor época.
+La red se detuvo en la época 9 de 35 por parada temprana: la pérdida de validación fue mínima en la época 2 (0.0212) y no mejoró en las 7 siguientes, mientras la de entrenamiento seguía bajando, señal de que más épocas solo llevarían a sobreajuste. Se conservan los pesos de la mejor época.
 
 \figuraresultado{ablation.png}{0.75}{F1 en prueba de los cinco modelos.}
 \figuraresultado{precision_recall.png}{0.6}{Curvas precisión-sensibilidad en prueba.}
